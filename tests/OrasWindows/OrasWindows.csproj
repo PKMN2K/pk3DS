@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <UseWindowsForms>true</UseWindowsForms>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../pk3DS.WinForms/pk3DS.WinForms.csproj" />
+    <Compile Include="../Oras/ArchiveChecks.cs;../Oras/MeshChecks.cs;../Oras/TextureChecks.cs" />
+  </ItemGroup>
+</Project>

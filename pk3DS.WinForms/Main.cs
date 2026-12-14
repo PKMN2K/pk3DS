@@ -33,6 +33,14 @@ public sealed partial class Main : Form
         // Initialize the Main Form
         InitializeComponent();
 
+        var models = new ToolStripMenuItem("ORAS Model Editor…");
+        models.Click += (_, _) =>
+        {
+            if (!ThreadActive())
+                OrasModelEditor.Open(this, editStats: EditSpecies);
+        };
+        Menu_Tools.DropDownItems.Insert(0, models);
+
         // Prepare DragDrop Functionality
         AllowDrop = TB_Path.AllowDrop = true;
         DragEnter += TabMain_DragEnter;
@@ -760,6 +768,16 @@ public sealed partial class Main : Form
         }).Start();
     }
 
+    // Launched from the model editor. Use the same Personal editor and write path
+    // as the normal RomFS button without opening another model editor recursively.
+    private void EditSpecies(int species)
+    {
+        byte[][] data = Config.GARCPersonal.Files;
+        using var form = new PersonalEditor6(data, species, showModels: false);
+        form.ShowDialog(Form.ActiveForm);
+        SavePersonalData(data);
+    }
+
     private void B_Personal_Click(object sender, EventArgs e)
     {
         if (ThreadActive())
@@ -776,14 +794,17 @@ public sealed partial class Main : Form
                     Invoke(() => new PersonalEditor7(d).ShowDialog());
                     break;
             }
-            // Set Master Table back
-            for (int i = 0; i < d.Length - 1; i++)
-                d[i].CopyTo(d[^1], i * d[i].Length);
-
-            Config.GARCPersonal.Files = d;
-            Config.GARCPersonal.Save();
-            Config.InitializePersonal();
+            SavePersonalData(d);
         }).Start();
+    }
+
+    private static void SavePersonalData(byte[][] d)
+    {
+        for (int i = 0; i < d.Length - 1; i++)
+            d[i].CopyTo(d[^1], i * d[i].Length);
+        Config.GARCPersonal.Files = d;
+        Config.GARCPersonal.Save();
+        Config.InitializePersonal();
     }
 
     private void B_Trainer_Click(object sender, EventArgs e)

@@ -14,7 +14,7 @@ namespace pk3DS.WinForms;
 
 public partial class PersonalEditor6 : Form
 {
-    public PersonalEditor6(byte[][] infiles)
+    public PersonalEditor6(byte[][] infiles, int initialSpecies = 1, bool showModels = true)
     {
         InitializeComponent();
         helditem_boxes = [CB_HeldItem1, CB_HeldItem2, CB_HeldItem3];
@@ -39,7 +39,27 @@ public partial class PersonalEditor6 : Form
         TMHMEditor6.GetTMHMList(out TMs, out HMs);
 
         Setup(); //Turn string resources into arrays
-        CB_Species.SelectedIndex = 1;
+        CB_Species.SelectedIndex = initialSpecies;
+        if (showModels && Main.Config.Version == GameVersion.ORAS)
+        {
+            int extra = Math.Max(32, Font.Height + 16);
+            MaximumSize = new Size(MaximumSize.Width, MaximumSize.Height + extra);
+            Height += extra;
+            MinimumSize = Size;
+            var openModels = new Button
+            {
+                Text = "Open 3D model and textures…",
+                Bounds = new Rectangle(TC_Pokemon.Left, TC_Pokemon.Bottom + 4, TC_Pokemon.Width, extra - 6),
+            };
+            openModels.Click += (_, _) =>
+            {
+                if (entry <= 0) return;
+                int number = entry <= Main.Config.MaxSpeciesID ? entry : baseForms[entry];
+                if (number > 0)
+                    OrasModelEditor.Open(this, number, formVal[entry]);
+            };
+            Controls.Add(openModels);
+        }
         RandSettings.GetFormSettings(this, TP_Randomizer.Controls);
     }
     #region Global Variables
