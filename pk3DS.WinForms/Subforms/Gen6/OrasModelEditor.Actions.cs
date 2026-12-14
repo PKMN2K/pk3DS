@@ -65,7 +65,14 @@ internal sealed partial class OrasModelEditor
             if (!preserveCamera)
             {
                 meshes = [];
-                try { meshes = session.Sections(first).SelectMany(OrasMesh.Decode).ToArray(); }
+                shadow.Enabled = vines.Enabled = false;
+                try
+                {
+                    var all = session.Sections(first).SelectMany(OrasMesh.Decode).ToArray();
+                    shadow.Enabled = all.Any(m => m.IsShadow);
+                    vines.Enabled = all.Any(m => m.IsVine);
+                    meshes = all.Where(m => (!m.IsShadow || shadow.Checked) && (!m.IsVine || vines.Checked)).ToArray();
+                }
                 catch (Exception ex) { errors.Add(ex.Message); }
             }
             textures.Clear();

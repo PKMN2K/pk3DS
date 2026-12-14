@@ -18,6 +18,56 @@ public sealed class OrasMesh
     public int[] Indices { get; init; } = [];
     public string Texture { get; init; } = "";
 
+    public string ModelName { get; init; } = "";
+    public string NodeName { get; init; } = "";
+    private Sampler Diffuse { get; init; } = Sampler.Default;
+    private Sampler Mask { get; init; } = Sampler.Default;
+
+    public bool IsShadow => ModelName.EndsWith("_shadow", StringComparison.OrdinalIgnoreCase);
+    public bool IsVine => NodeName.EndsWith("_LTutaSkin", StringComparison.OrdinalIgnoreCase) ||
+                          NodeName.EndsWith("_RTutaSkin", StringComparison.OrdinalIgnoreCase);
+
+    private readonly record struct Sampler(string Name, Matrix3x2 Transform, int WrapU, int WrapV)
+    {
+        public static readonly Sampler Default = new("", Matrix3x2.Identity, 2, 2);
+
+        public Vector2[] Apply(Vector2[] uv)
+        {
+            if (Transform.IsIdentity)
+                return uv;
+            var matrix = Transform;
+            return Array.ConvertAll(uv, v => Vector2.Transform(v, matrix));
+        }
+    }
+
+    private readonly record struct Material(Sampler Diffuse, Sampler Mask);
+
+    /// <summary>Bind BCH samplers to a palette without changing UVs in the decoded model.</summary>
+    public static OrasRasterizer.Surface[] Bind(OrasMesh[] meshes, OrasTexture[] textures)
+    {
+        var byName = new Dictionary<string, OrasTexture>(StringComparer.OrdinalIgnoreCase);
+        foreach (var tex in textures)
+            if (!string.IsNullOrWhiteSpace(tex.Name))
+                byName.TryAdd(tex.Name, tex);
+
+        var result = new OrasRasterizer.Surface[meshes.Length];
+        for (int i = 0; i < meshes.Length; i++)
+        {
+            var mesh = meshes[i];
+            var diffuse = mesh.Diffuse;
+            if (!byName.TryGetValue(mesh.Texture, out var tex) &&
+                !byName.TryGetValue(mesh.Texture + "Id", out tex) && textures.Length == 1 && !mesh.IsShadow)
+                tex = textures[0];
+            var sampler = mesh.Mask;
+            OrasRasterizer.Mask mask = default;
+            if (sampler.Name.Length != 0 && byName.TryGetValue(sampler.Name, out var alpha))
+                mask = new(sampler.Apply(mesh.UV), alpha.Pixels, alpha.Width, alpha.Height, sampler.WrapU, sampler.WrapV);
+            result[i] = new(mesh.Positions, diffuse.Apply(mesh.UV), mesh.Indices,
+                tex?.Pixels, tex?.Width ?? 0, tex?.Height ?? 0, diffuse.WrapU, diffuse.WrapV, mask);
+        }
+        return result;
+    }
+
     /// <summary>Decode a raw ORAS BCH. A texture or animation BCH has no meshes.</summary>
     public static OrasMesh[] Decode(byte[] bch) => new Reader(bch).Decode();
 
@@ -132,7 +182,9 @@ public sealed class OrasMesh
             var (models, count) = Table(main.At(0, 8), 4, 32);
             for (int i = 0; i < count; i++)
             {
-                int model = main.At(U32(models + 4 * i), 0x84);
+                int model = main.At(U32(models + 4 * i), 0x90);
+                string modelName = Name(U32(model + 0x84));
+                var cache = new Dictionary<int, Material>();
                 var (materials, materialCount) = Table(model + 0x34, 0x2C, 1024);
                 var (meshes, meshCount) = Table(model + 0x40, 0x38, 1024);
                 var bones = BindPose(model);
@@ -149,7 +201,13 @@ public sealed class OrasMesh
                     if (node < nodes && (data[visible + node / 8] & (1 << (node % 8))) == 0)
                         continue;
                     int id = U16(mesh);
-                    string texture = id < materialCount ? TextureName(materials + id * 0x2C) : "";
+                    if (!cache.TryGetValue(id, out var material))
+                    {
+                        material = id < materialCount ? ReadMaterial(materials + id * 0x2C)
+                            : new Material(Sampler.Default, Sampler.Default);
+                        cache.Add(id, material);
+                    }
+                    string nodeName = NodeName(model, node);
                     var (groups, groupCount) = Table(mesh + 0x10, 0x34, drawsLeft);
                     if (groupCount == 0)
                         throw new InvalidDataException("This mesh does not contain indexed BCH draw groups.");
@@ -157,21 +215,86 @@ public sealed class OrasMesh
                     var layout = Commands(mesh + 8);
                     var fields = Layout(layout);
                     for (int g = 0; g < groupCount; g++)
-                        result.Add(Draw(groups + 0x34 * g, layout, fields, texture, bones));
+                        result.Add(Draw(groups + 0x34 * g, layout, fields, material, modelName, nodeName, bones));
                 }
             }
             return result.ToArray();
         }
 
-        private string TextureName(int material)
+        private string NodeName(int model, int node)
+        {
+            // The Patricia tree starts with a sentinel, then one 12-byte record per node.
+            uint tree = U32(model + 0x8C);
+            if (tree == 0 || node >= U32(model + 0x88))
+                return "";
+            int root = main.At(tree, (node + 2) * 12);
+            return Name(U32(root + 20 + node * 12));
+        }
+
+        private Material ReadMaterial(int material)
+        {
+            uint parameters = U32(material), mappers = U32(material + 0x18);
+            Sampler ReadSampler(int unit)
+            {
+                string name = Name(U32(material + 0x1C + unit * 4));
+                var matrix = Matrix3x2.Identity;
+                int wrapU = 2, wrapV = 2;
+                if (parameters != 0)
+                    matrix = Transform(main.At(parameters, 0x24 + unit * 24) + 0x0C + unit * 24);
+                if (mappers != 0)
+                {
+                    int mapper = main.At(mappers, unit * 16 + 3) + unit * 16;
+                    wrapU = data[mapper + 1];
+                    wrapV = data[mapper + 2];
+                }
+                return new(name, matrix, wrapU, wrapV);
+            }
+
+            var diffuse = ReadSampler(0);
+            var mask = Sampler.Default;
+            if (parameters != 0 && U32(material + 0x24) != 0)
+            {
+                // Some iris materials use the eyelid texture's alpha as an aperture.
+                // Only enable this approximation for stage 3 alpha = tex1.a * tex2.a.
+                var fs = Commands(main.At(parameters, 0xD0) + 0xC8).Values;
+                if (((fs[0xD8] >> 16) & 0xFF) is 0x54 or 0x45 &&
+                    ((fs[0xDA] >> 16) & 15) == 1 && (fs[0xD9] & 0x77000) == 0)
+                    mask = ReadSampler(2);
+            }
+            return new(diffuse, mask);
+        }
+
+        private Matrix3x2 Transform(int coord)
+        {
+            if ((data[coord] & 1) == 0)
+                return Matrix3x2.Identity;
+            float sx = F32(coord + 4), sy = F32(coord + 8), angle = F32(coord + 12);
+            float tx = F32(coord + 16), ty = F32(coord + 20);
+            if (!float.IsFinite(sx) || !float.IsFinite(sy) || !float.IsFinite(angle) ||
+                !float.IsFinite(tx) || !float.IsFinite(ty))
+                throw new InvalidDataException("Invalid BCH texture transform.");
+            var (sin, cos) = MathF.SinCos(angle);
+            // The three DCC conventions use different pivots and translation order.
+            var offset = data[coord + 1] switch
+            {
+                0 => new Vector2(sx * ((1 + sin - cos) * .5f - tx), sy * ((1 - sin - cos) * .5f - ty)),
+                1 => new Vector2(-sx * (cos * tx + sin * ty), sy * (sin * tx - cos * ty)),
+                2 => new Vector2(.5f - sx * (cos * (tx + .5f) + sin * (ty - .5f)),
+                                 .5f + sy * (sin * (tx + .5f) + cos * (ty - .5f))),
+                _ => Vector2.Zero,
+            };
+            return new(sx * cos, sy * sin, -sx * sin, sy * cos, offset.X, offset.Y);
+        }
+
+        private string Name(uint offset)
         {
             if (strings.Length == 0)
                 return "";
-            int start = strings.At(U32(material + 0x1C), 1);
+            int start = strings.At(offset, 1);
             int length = Math.Min(512, strings.Start + strings.Length - start);
             int end = Array.IndexOf(data, (byte)0, start, length);
             if (end < 0)
-                throw new InvalidDataException("Unterminated BCH texture name.");
+                throw new InvalidDataException("Unterminated BCH name.");
             return Encoding.UTF8.GetString(data, start, end - start);
         }
 
@@ -314,7 +437,8 @@ public sealed class OrasMesh
             };
         }
 
-        private OrasMesh Draw(int group, Registers r, Field[] fields, string texture, Matrix4x4[] bones)
+        private OrasMesh Draw(int group, Registers r, Field[] fields, Material material,
+            string modelName, string nodeName, Matrix4x4[] bones)
         {
             var draw = Commands(group + 0x2C);
             int boneCount = U16(group + 2);
@@ -367,7 +491,12 @@ public sealed class OrasMesh
                 }
                 indicesOut[i] = local;
             }
-            return new OrasMesh { Positions = positions.ToArray(), UV = uv.ToArray(), Indices = indicesOut, Texture = texture };
+            return new OrasMesh
+            {
+                Positions = positions.ToArray(), UV = uv.ToArray(), Indices = indicesOut,
+                ModelName = modelName, NodeName = nodeName, Texture = material.Diffuse.Name,
+                Diffuse = material.Diffuse, Mask = material.Mask,
+            };
         }
     }
 }

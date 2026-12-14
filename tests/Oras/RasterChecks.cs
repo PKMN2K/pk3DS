@@ -32,6 +32,39 @@ public static class RasterChecks
         var tiled = front with { UV = [uv, uv, uv], Width = 2, Height = 2, Pixels = [0, blue, 0, 0] };
         if ((new OrasRasterizer(tiled).Render(64, 64)[center] & 255) == 0)
             throw new Exception("BCH texture origin or wrapping failed.");
+
+        int Sample(Vector2 coord, int wrapU, int wrapV)
+        {
+            var quad = tiled with { UV = [coord, coord, coord], WrapU = wrapU, WrapV = wrapV,
+                Pixels = [red, blue, 0, 0] };
+            return new OrasRasterizer(quad).Render(64, 64)[center];
+        }
+        if ((Sample(new(-0.25f, 0.75f), 3, 2) & 0xFF0000) == 0 ||
+            (Sample(new(1.25f, 1.25f), 3, 3) & 255) == 0 ||
+            (Sample(new(2.25f, 1.75f), 3, 2) & 0xFF0000) == 0)
+            throw new Exception("BCH mirrored U/V wrapping failed.");
+        if ((Sample(new(1.1f, 0.75f), 0, 2) & 255) == 0 || Sample(new(1.1f, 0.75f), 1, 2) != 0)
+            throw new Exception("BCH edge or border handling failed.");
+        var seam = tiled with
+        {
+            UV = [new(0.25f, 0.75f), new(1.75f, 0.75f), new(1, 0.75f)], WrapU = 3
+        };
+        if ((new OrasRasterizer(seam).Render(64, 64)[center] & 255) == 0)
+            throw new Exception("Mirror wrap must happen after interpolation.");
+
+        // The mask uses separate coordinates. A discarded pixel must leave the
+        // background surface visible even when the foreground was drawn first.
+        int SampleMask(float u, int coverage, int alpha = 255)
+        {
+            Vector2 q = new(u, 0.5f);
+            var mask = new OrasRasterizer.Mask([q, q, q], [0, coverage << 24], 2, 1, 3);
+            var layer = front with { AlphaMask = mask, Pixels = [(alpha << 24) | 0xFF0000] };
+            return new OrasRasterizer(layer, back).Render(64, 64)[center];
+        }
+        if ((SampleMask(1.25f, 255) & 0xFF0000) == 0 || (SampleMask(0.25f, 255) & 255) == 0 ||
+            (SampleMask(1.25f, 150, 180) & 255) == 0)
+            throw new Exception("Alpha masking, mask addressing or alpha modulation failed.");
+
         var invalid = front with { Indices = [-1, 1, 2, 0, 1, 99, 0, 0, 0] };
         if (Array.Exists(new OrasRasterizer(invalid).Render(64, 64), x => x != 0))
             throw new Exception("Invalid triangles must not draw.");

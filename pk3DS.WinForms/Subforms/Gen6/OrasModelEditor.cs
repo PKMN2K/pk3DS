@@ -16,7 +16,7 @@ internal sealed partial class OrasModelEditor : Form
     private readonly OrasSession session;
     private static readonly string[] Slots =
     [
-        "Model", "Normal textures", "Shiny textures", "Grayscale textures",
+        "Model", "Normal textures", "Shiny textures", "Extra maps",
         "Battle animations", "Amie animations", "Movement animations", "Lip animations",
     ];
     private readonly ComboBox species = Selector("Pokémon", 205);
@@ -38,6 +38,8 @@ internal sealed partial class OrasModelEditor : Form
     private readonly Button saveBch = MakeButton("Export BCH…"), importBch = MakeButton("Replace BCH…");
     private readonly Button saveObj = MakeButton("Export OBJ…"), export = MakeButton("Export mod…");
     private readonly Button revert = MakeButton("Revert selected file");
+    private readonly CheckBox shadow = new() { Text = "Show shadow model", AutoSize = true };
+    private readonly CheckBox vines = new() { Text = "Show extended vines", AutoSize = true };
     private readonly TabPage editsTab = new("Edits");
     private readonly TabControl tabs = new() { Dock = DockStyle.Fill };
     private readonly TableLayoutPanel layout = new() { ColumnCount = 2, RowCount = 4, Dock = DockStyle.Fill };
@@ -110,7 +112,7 @@ internal sealed partial class OrasModelEditor : Form
         species.AutoCompleteSource = AutoCompleteSource.ListItems;
         species.AutoCompleteMode = AutoCompleteMode.SuggestAppend;
         species.SelectedIndex = Math.Clamp(initial, 1, limit) - 1;
-        palette.Items.AddRange(["Normal", "Shiny", "Grayscale"]);
+        palette.Items.AddRange(["Normal", "Shiny", "Extra maps"]);
         palette.SelectedIndex = 0;
         member.Items.AddRange(Slots);
         member.SelectedIndex = 0;
@@ -148,6 +150,11 @@ internal sealed partial class OrasModelEditor : Form
         tabs.TabPages.Add(BuildPage(editsTab, changes, Note("Changed archive members"), changes, revert,
             Note("Export writes a new romfs/a/0/0/8 with all listed edits. Personal data uses the existing pk3DS save path.")));
 
+        tabs.TabPages.Add(BuildPage(new TabPage("Meshes"), null,
+            Note("Bind-pose visibility"), shadow, vines,
+            Note("The shadow is a separate pass that may cover the body. Attack vines can extend beyond the resting pose. These options affect the preview and OBJ export only.")));
+        shadow.CheckedChanged += (_, _) => RefreshScene(false);
+        vines.CheckedChanged += (_, _) => RefreshScene(false);
         importBch.Click += (_, _) => Attempt(ImportBch);
         saveBch.Click += (_, _) => Attempt(() => Save("bch", $"{Prefix}_{Current}_{section.SelectedIndex}",
             file => File.WriteAllBytes(file, sections[section.SelectedIndex])));

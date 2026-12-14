@@ -16,8 +16,10 @@ Choose **Tools → Try the 3D owlet sample**. This opens a one-species test arch
 ## Change a texture or model
 
 - **Textures** shows the selected texture, dimensions, encoding and mip levels. Export a PNG, edit it, then use **Replace PNG** with the original dimensions. Replacements keep the texture format and regenerate lower mip levels. ETC1 and ETC1A4 color compression is lossy. Shared storage and unsupported mip layouts are read-only.
-- **BCH files** lists model, normal, shiny, grayscale and motion resources. Select the member and section, then export or replace an uncompressed BCH. Use files made for the same ORAS compatibility version. The editor checks the resource class and structure. It cannot establish that a new skeleton, material layout or motion will work in-game.
-- **Export OBJ** saves the visible bind-pose triangles and UV coordinates for inspection in Blender. Textures export separately. OBJ does not carry the rig or animations and cannot be imported here. Use an ORAS-compatible BCH for model replacement.
+- **BCH files** lists model, normal, shiny, extra maps and motion resources. Select the member and section, then export or replace an uncompressed BCH. Use files made for the same ORAS compatibility version. The editor checks the resource class and structure. It cannot establish that a new skeleton, material layout or motion will work in-game.
+- **Meshes** controls the separate shadow pass and extended attack vines for models with those named parts. Both start hidden. These switches only affect the preview and the geometry in OBJ exports. The original parts stay in the archive.
+- **Extra maps** can contain grayscale texture IDs. The preview matches ID maps by name and shows their raw values, which can be very dark.
+- **Export OBJ** saves the visible bind-pose triangles and original UV coordinates before material transforms for inspection in Blender. Textures export separately. OBJ does not carry the rig or animations and cannot be imported here. Use an ORAS-compatible BCH for model replacement.
 - **Ohana** can write a combined `.pc` file or start your installed [Ohana3DS Rebirth](https://github.com/gdkchan/Ohana3DS-Rebirth) executable. Choose the model with its current texture set and optionally one animation set. The chosen executable is remembered for the session. Playback depends on the animation and the external viewer. Changes in Ohana do not sync automatically. Import edited resources through **BCH files**.
 - **Personal data** opens the existing pk3DS editor at the base species when a full project is loaded. Select the intended stat record there. The Personal editor can also open the model view. The two tools save separately.
 
@@ -29,7 +31,7 @@ The existing Personal editor writes game data to your loaded project when you cl
 
 ## Scope and development
 
-The built-in viewport shows a static bind pose, indexed triangles, UV0 and a diffuse texture per mesh. It approximates lighting and alpha cutouts. Game-specific shaders, procedural effects, full animation playback, rig editing, new species slots and automatic FBX conversion are outside this build. Flat model GARCs and BCH compatibility 0x21 are the intended formats. This is an experimental editor. Automated fixtures use original synthetic data.
+The built-in viewport shows a static bind pose, indexed triangles, UV0 and a diffuse texture per mesh. It applies material UV transforms, sampler wrapping and a two-texture eye mask where recognized. It approximates lighting and alpha cutouts. Game-specific shaders, procedural effects, full animation playback, rig editing, new species slots and automatic FBX conversion are outside this build. Flat model GARCs and BCH compatibility 0x21 are the intended formats. This is an experimental editor. Automated fixtures use original synthetic data.
 
 Build with .NET 10 on Windows. Run from the repository root.
 

@@ -9,8 +9,14 @@ namespace pk3DS.Core.Oras;
 /// </summary>
 public sealed class OrasRasterizer
 {
+    // Some materials (e.g. irises) use a second UV transform and texture
+    // alpha to cut a moving layer to the visible area of the underlying mesh.
+    public readonly record struct Mask(Vector2[] UV, int[] Pixels, int Width, int Height,
+        int WrapU = 2, int WrapV = 2);
+
     public readonly record struct Surface(Vector3[] Positions, Vector2[] UV, int[] Indices,
-        int[] Pixels = null, int Width = 0, int Height = 0);
+        int[] Pixels = null, int Width = 0, int Height = 0, int WrapU = 2, int WrapV = 2,
+        Mask AlphaMask = default);
 
     private readonly Surface[] surfaces;
     private readonly Vector3 center;
@@ -82,13 +88,17 @@ public sealed class OrasRasterizer
             bool textured = mesh.Width > 0 && mesh.Height > 0 &&
                 mesh.Pixels?.LongLength == (long)mesh.Width * mesh.Height &&
                 mesh.UV?.Length == mesh.Positions.Length;
+            var mask = mesh.AlphaMask;
+            bool masked = textured && mask.Width > 0 && mask.Height > 0 &&
+                mask.Pixels?.LongLength == (long)mask.Width * mask.Height &&
+                mask.UV?.Length == mesh.Positions.Length;
             var indices = mesh.Indices;
             for (int i = 2; i < indices.Length; i += 3)
             {
                 int a = indices[i - 2], b = indices[i - 1], c = indices[i];
                 var n = (uint)mesh.Positions.Length;
                 if ((uint)a < n && (uint)b < n && (uint)c < n)
-                    DrawTriangle(mesh, a, b, c, textured, wireWidth);
+                    DrawTriangle(mesh, a, b, c, textured, masked, wireWidth);
                 if (WasLimited)
                     return pixels;
             }
@@ -98,7 +108,7 @@ public sealed class OrasRasterizer
 
     // Rasterize on pixel centers. The orthographic projection makes screen-space
     // barycentric weights valid for interpolating both Z and UVs.
-    private void DrawTriangle(in Surface mesh, int i, int j, int k, bool textured, float wire)
+    private void DrawTriangle(in Surface mesh, int i, int j, int k, bool textured, bool masked, float wire)
     {
         Vector3 a = projected[i], b = projected[j], c = projected[k];
         Vector3 ab = b - a, ac = c - a;
@@ -127,6 +137,10 @@ public sealed class OrasRasterizer
         Vector2 uvA = textured ? mesh.UV[i] : default;
         Vector2 uvAB = textured ? mesh.UV[j] - uvA : default;
         Vector2 uvAC = textured ? mesh.UV[k] - uvA : default;
+        var mask = mesh.AlphaMask;
+        Vector2 maskA = masked ? mask.UV[i] : default;
+        Vector2 maskAB = masked ? mask.UV[j] - maskA : default;
+        Vector2 maskAC = masked ? mask.UV[k] - maskA : default;
 
         for (int y = y0; y <= y1; y++)
         {
@@ -148,10 +162,23 @@ public sealed class OrasRasterizer
                 {
                     Vector2 uv = uvA + uvAB * u + uvAC * v;
                     // BCH UVs start at the bottom left. The decoder returns top-down rows.
-                    int tx = Repeat(uv.X, mesh.Width);
-                    int ty = Repeat(1 - uv.Y, mesh.Height);
+                    int tx = Texel(uv.X, mesh.Width, mesh.WrapU);
+                    int ty = Texel(1 - uv.Y, mesh.Height, mesh.WrapV);
+                    if (tx < 0 || ty < 0)
+                        continue;
                     color = mesh.Pixels[ty * mesh.Width + tx];
-                    if ((uint)color >> 24 < 128)
+                    int alpha = color >>> 24;
+                    if (masked)
+                    {
+                        Vector2 coords = maskA + maskAB * u + maskAC * v;
+                        int mx = Texel(coords.X, mask.Width, mask.WrapU);
+                        int my = Texel(1 - coords.Y, mask.Height, mask.WrapV);
+                        if (mx < 0 || my < 0)
+                            continue;
+                        int coverage = mask.Pixels[my * mask.Width + mx] >>> 24;
+                        alpha = (alpha * coverage + 127) / 255;
+                    }
+                    if (alpha < 128)
                         continue;
                 }
                 depth[p] = z;
@@ -162,10 +189,24 @@ public sealed class OrasRasterizer
         }
     }
 
-    private static int Repeat(float coordinate, int length)
+    // Apply the BCH sampler after interpolation; a triangle may cross a mirrored seam.
+    // 0 clamps to the edge, 1 uses a transparent border, 2 repeats, 3 mirrors.
+    private static int Texel(float coordinate, int length, int mode)
     {
-        float fraction = coordinate - MathF.Floor(coordinate);
-        return Math.Clamp((int)(fraction * length), 0, length - 1);
+        if (mode is 0 or 1)
+        {
+            if (mode == 1 && (coordinate is < 0 or > 1))
+                return -1;
+            coordinate = Math.Clamp(coordinate, 0, 1);
+        }
+        else
+        {
+            float tile = MathF.Floor(coordinate);
+            coordinate -= tile;
+            if (mode == 3 && ((int)tile & 1) != 0)
+                coordinate = 1 - coordinate;
+        }
+        return Math.Clamp((int)(coordinate * length), 0, length - 1);
     }
 
     private static int Shade(int color, float value) => unchecked((int)0xFF000000) |

@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -55,24 +54,7 @@ internal sealed class OrasViewport : Control
         geometry = meshes;
         renderer = null;
         if (meshes is { Length: > 0 })
-        {
-            var byName = new Dictionary<string, OrasTexture>(StringComparer.OrdinalIgnoreCase);
-            foreach (var tex in textures ?? [])
-                if (!string.IsNullOrWhiteSpace(tex.Name))
-                    byName.TryAdd(tex.Name, tex);
-
-            var surfaces = new OrasRasterizer.Surface[meshes.Length];
-            for (int i = 0; i < meshes.Length; i++)
-            {
-                var mesh = meshes[i];
-                byName.TryGetValue(mesh.Texture ?? string.Empty, out var tex);
-                if (tex == null && textures?.Length == 1)
-                    tex = textures[0];
-                surfaces[i] = new(mesh.Positions, mesh.UV, mesh.Indices,
-                    tex?.Pixels, tex?.Width ?? 0, tex?.Height ?? 0);
-            }
-            renderer = new OrasRasterizer(surfaces);
-        }
+            renderer = new OrasRasterizer(OrasMesh.Bind(meshes, textures ?? []));
         if (reset)
             ResetView();
         else
