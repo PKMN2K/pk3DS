@@ -13,7 +13,8 @@ namespace pk3DS.WinForms;
 internal sealed class OrasViewport : Control
 {
     private OrasRasterizer renderer;
-    private OrasMesh[] geometry;
+    private OrasPlayback scene;
+    private bool playing, fit = true;
     private Bitmap frame;
     private float yaw, pitch, zoom;
     private Vector2 pan;
@@ -48,17 +49,22 @@ internal sealed class OrasViewport : Control
         ResetView();
     }
 
-    public void SetScene(OrasMesh[] meshes, OrasTexture[] textures)
+    public void SetScene(OrasPlayback playback)
     {
-        bool reset = !ReferenceEquals(geometry, meshes);
-        geometry = meshes;
-        renderer = null;
-        if (meshes is { Length: > 0 })
-            renderer = new OrasRasterizer(OrasMesh.Bind(meshes, textures ?? []));
+        bool reset = !ReferenceEquals(scene, playback);
+        scene = playback;
+        renderer = scene?.Renderer;
         if (reset)
             ResetView();
         else
             RefreshFrame();
+    }
+
+    public void PoseChanged(bool running, bool autoFit)
+    {
+        playing = running;
+        fit = autoFit;
+        RefreshFrame();
     }
 
     public void ResetView()
@@ -219,13 +225,14 @@ internal sealed class OrasViewport : Control
 
     private void Render(Rectangle view)
     {
-        // Use a smaller buffer during a drag. Releasing the mouse restores the
+        // Reduce rendering work during playback and dragging. Pausing restores the
         // supersampled view, still capped on high-DPI monitors.
-        float budget = drag == MouseButtons.None ? 1_048_576f : 262_144f;
+        float budget = drag != MouseButtons.None ? 262_144f : playing ? 360_000f : 1_048_576f;
         float scale = Math.Min(2f, MathF.Sqrt(budget / view.Width / view.Height));
         int w = Math.Max(1, (int)(view.Width * scale));
         int h = Math.Max(1, (int)(view.Height * scale));
-        var data = renderer.Render(w, h, yaw, pitch, zoom, pan * scale, wireframe ? 0.65f * scale : 0);
+        float scaleForClip = fit && !scene.AtRest ? scene.FitScale : 1;
+        var data = renderer.Render(w, h, yaw, pitch, zoom * scaleForClip, pan * scale, wireframe ? 0.65f * scale : 0);
         const PixelFormat format = PixelFormat.Format32bppPArgb;
         if (frame == null || frame.Width != w || frame.Height != h)
         {

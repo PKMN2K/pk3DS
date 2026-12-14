@@ -42,8 +42,8 @@ internal sealed partial class OrasModelEditor
     private void ClearScene(string message)
     {
         first = -1;
-        meshes = [];
-        view.SetScene(meshes, []);
+        ResetPlayback();
+        view.SetScene(null);
         view.EmptyMessage = message;
         summary.Text = "";
         saveObj.Enabled = false;
@@ -62,16 +62,16 @@ internal sealed partial class OrasModelEditor
         try
         {
             first = OrasArchive.FirstMember(session.Species(Number).FirstModel + variant.SelectedIndex);
+            OrasMesh[] meshes = [];
             if (!preserveCamera)
             {
-                meshes = [];
+                ResetPlayback();
                 shadow.Enabled = vines.Enabled = false;
                 try
                 {
-                    var all = session.Sections(first).SelectMany(OrasMesh.Decode).ToArray();
-                    shadow.Enabled = all.Any(m => m.IsShadow);
-                    vines.Enabled = all.Any(m => m.IsVine);
-                    meshes = all.Where(m => (!m.IsShadow || shadow.Checked) && (!m.IsVine || vines.Checked)).ToArray();
+                    meshes = session.Sections(first).SelectMany(OrasMesh.Decode).ToArray();
+                    shadow.Enabled = meshes.Any(m => m.IsShadow);
+                    vines.Enabled = meshes.Any(m => m.IsVine);
                 }
                 catch (Exception ex) { errors.Add(ex.Message); }
             }
@@ -90,10 +90,19 @@ internal sealed partial class OrasModelEditor
             catch (Exception ex) { errors.Add(ex.Message); }
             if (textures.Count > 0) texture.SelectedIndex = Math.Min(chosen, textures.Count - 1);
             else ShowTexture();
-            saveObj.Enabled = meshes.Length != 0;
+            var paletteTextures = textures.Select(t => t.Value).ToArray();
+            if (!preserveCamera && meshes.Length != 0)
+            {
+                playback = new OrasPlayback(meshes, paletteTextures);
+                SetVisibility();
+                motionSet.SelectedIndex = 0;
+            }
+            else if (preserveCamera)
+                playback?.SetTextures(paletteTextures);
+            saveObj.Enabled = playback != null;
             view.EmptyMessage = errors.FirstOrDefault() ?? "No supported geometry. Try the Ohana tab.";
-            view.SetScene(meshes, textures.Select(t => t.Value).ToArray());
-            summary.Text = $"{meshes.Sum(m => m.Indices.Length / 3):N0} triangles   ·   {textures.Count} textures";
+            view.SetScene(playback);
+            UpdateSummary();
             ReadSections();
             ShowChanges();
             if (errors.Count != 0) status.Text = string.Join("  ", errors);
@@ -183,6 +192,7 @@ internal sealed partial class OrasModelEditor
         session.Replace(id, part, replacement);
         captions[id] = $"#{Number:D3} · {variant.Text} · {Slots[id - first]}";
         RefreshScene(id != first);
+        RefreshMotionMember(id);
     }
 
     private void ShowChanges()
@@ -202,7 +212,11 @@ internal sealed partial class OrasModelEditor
         if (changes.SelectedIndex < 0) return;
         int id = session.Changes.ElementAt(changes.SelectedIndex);
         session.Revert(id);
-        if (id >= first && id < first + 8) RefreshScene(id != first);
+        if (id >= first && id < first + 8)
+        {
+            RefreshScene(id != first);
+            RefreshMotionMember(id);
+        }
         else ShowChanges();
     }
 

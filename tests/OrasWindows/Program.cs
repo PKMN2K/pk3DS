@@ -1,5 +1,7 @@
 using System;
 using System.Drawing;
+using System.Diagnostics;
+using System.Threading;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
@@ -48,6 +50,51 @@ internal static class Program
             }
             if (args.Length > 0)
             {
+                var time = controls.OfType<TrackBar>().Single();
+                var play = controls.OfType<Button>().Single(b => b.AccessibleName == "Play or pause");
+                var stop = controls.OfType<Button>().Single(b => b.Text == "Stop");
+                var clips = List("Animation clip");
+                tabs.SelectedTab = tabs.TabPages.Cast<TabPage>().Single(t => t.Text == "Animation");
+                Application.DoEvents();
+                if (clips.Items.Count != 3 || time.Maximum != 72 || !play.Enabled || time.Width < 100)
+                    throw new Exception("Missing battle motions or timeline.");
+                play.PerformClick();
+                var watch = Stopwatch.StartNew();
+                while (time.Value == 0 && watch.ElapsedMilliseconds < 5000)
+                {
+                    Application.DoEvents();
+                    Thread.Sleep(12);
+                }
+                if (time.Value == 0 || play.Text != "Pause") throw new Exception("Preview timer did not advance.");
+                play.PerformClick();
+                if (play.Text != "Play") throw new Exception("Failed to pause.");
+                time.Value = 12;
+                controls.OfType<Button>().Single(b => b.Text == "+1 frame").PerformClick();
+                if (time.Value != 13) throw new Exception("Failed to step forward.");
+                controls.OfType<Button>().Single(b => b.Text == "−1 frame").PerformClick();
+                if (time.Value != 12) throw new Exception("Failed to step back.");
+                List("Texture set").SelectedIndex = 1;
+                List("Texture set").SelectedIndex = 0;
+                if (time.Value != 12) throw new Exception("Palette change moved the playhead.");
+                using (var frame = new Bitmap(form.Width, form.Height))
+                {
+                    form.DrawToBitmap(frame, new Rectangle(Point.Empty, frame.Size));
+                    frame.Save("Playback.png", ImageFormat.Png);
+                }
+                stop.PerformClick();
+                if (time.Value != 0 || session.Unsaved) throw new Exception("Stop changed the project.");
+                form.LoadMotionFile(Path.Combine(AppContext.BaseDirectory, "Samples", "Owlet.bch"));
+                if (clips.Items.Count != 2 || time.Maximum != 72) throw new Exception("No external BCH clips.");
+                clips.SelectedIndex = 1;
+                if (time.Maximum != 32) throw new Exception("Wrong external clip length.");
+                time.Value = 16;
+                List("Motion source").SelectedIndex = 1;
+                if (play.Enabled || clips.Items.Count != 0) throw new Exception("Stale clip after empty package.");
+                List("Motion source").SelectedIndex = 0;
+                if (!play.Enabled || time.Maximum != 72 || session.ChangeCount != 0)
+                    throw new Exception("Motion preview wrote changes or lost archive clips.");
+                tabs.SelectedIndex = 0;
+                Console.WriteLine("Passed native timer, pause, seek, steps, palette change, stop, empty source and external BCH playback.");
                 form.ReplaceTexture(Path.Combine(AppContext.BaseDirectory, "Samples", "Sunset.png"));
                 Verify();
                 if (!session.Unsaved || session.Changes.Single() != 4)
@@ -64,11 +111,11 @@ internal static class Program
             view.Wireframe = true;
             form.Size = form.MinimumSize;
             Verify();
-            tabs.SelectedIndex = 1;
+            tabs.SelectedIndex = 2;
             List("Archive member").SelectedIndex = 2;
             if (List("BCH section").Items.Count != 1) throw new Exception("Missing texture BCH");
-            tabs.SelectedIndex = 2;
             tabs.SelectedIndex = 3;
+            tabs.SelectedIndex = 4;
             tabs.SelectedIndex = 0;
             List("Pokémon").SelectedIndex = -1;
             if (picture.Image != null) throw new Exception("Stale texture after missing species");

@@ -1,6 +1,6 @@
 ## ORAS Model Editor
 
-This fork adds an interactive 3D preview, PNG texture editing, compatible BCH replacement, and an optional [Ohana3DS Rebirth](https://github.com/gdkchan/Ohana3DS-Rebirth) handoff. Open **Tools → ORAS Model Editor** or select a Pokémon in the Gen 6 Personal editor. Choose **Tools → Try the 3D owlet sample** to experiment without a game dump. See [the guide](ORAS.md) for setup, export behavior, tests and limitations.
+This fork adds an interactive 3D preview with skeletal animation playback, PNG texture editing, compatible BCH replacement, and an optional [Ohana3DS Rebirth](https://github.com/gdkchan/Ohana3DS-Rebirth) handoff. Open **Tools → ORAS Model Editor** or select a Pokémon in the Gen 6 Personal editor. Choose **Tools → Try the 3D owlet sample** to experiment without a game dump. See [the guide](ORAS.md) for setup, export behavior, tests and limitations.
 
 ---
 

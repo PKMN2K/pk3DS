@@ -8,7 +8,7 @@ using System.Text;
 namespace pk3DS.Core.Oras;
 
 /// <summary>
-/// Bind-pose triangle geometry, in BCH coordinates (+Y up, UV origin at lower left).
+/// Skinnable triangle geometry, in BCH coordinates (+Y up, UV origin at lower left).
 /// Format references: gdkchan's Ohana3DS-Rebirth BCH/PICA200 readers and SPICA H3D.
 /// </summary>
 public sealed class OrasMesh
@@ -17,6 +17,9 @@ public sealed class OrasMesh
     public Vector2[] UV { get; init; } = [];
     public int[] Indices { get; init; } = [];
     public string Texture { get; init; } = "";
+
+    internal OrasSkin Skin { get; init; }
+    public string[] BoneNames => Skin == null ? [] : Array.ConvertAll(Skin.Skeleton.Bones, bone => bone.Name);
 
     public string ModelName { get; init; } = "";
     public string NodeName { get; init; } = "";
@@ -91,7 +94,7 @@ public sealed class OrasMesh
         {
             var mesh = meshes[group];
             writer.WriteLine(FormattableString.Invariant($"o Mesh_{group + 1:D3}"));
-            foreach (var v in mesh.Positions)
+            foreach (var v in mesh.Skin?.Bind ?? mesh.Positions)
                 writer.WriteLine(FormattableString.Invariant($"v {v.X:R} {v.Y:R} {v.Z:R}"));
             foreach (var uv in mesh.UV)
                 writer.WriteLine(FormattableString.Invariant($"vt {uv.X:R} {uv.Y:R}"));
@@ -298,31 +301,52 @@ public sealed class OrasMesh
             return Encoding.UTF8.GetString(data, start, end - start);
         }
 
-        private Matrix4x4[] BindPose(int model)
+        private OrasSkeleton BindPose(int model)
         {
             var (skeleton, count) = Table(model + 0x70, 0x64, 512);
-            var pose = new Matrix4x4[count];
+            var bones = new OrasBone[count];
+            var order = new int[count];
+            int next = 0;
             var state = new byte[count];
             for (int i = 0; i < count; i++)
                 Resolve(i);
-            return pose;
+            return new OrasSkeleton(bones, order);
 
-            Matrix4x4 Resolve(int index)
+            void Resolve(int index)
             {
                 if ((uint)index >= count || state[index] == 1)
                     throw new InvalidDataException("Invalid BCH bone hierarchy.");
                 if (state[index] == 2)
-                    return pose[index];
+                    return;
                 state[index] = 1;
                 int bone = skeleton + index * 0x64;
-                int parent = U16(bone + 4);
-                Vector3 r = XYZ(bone + 20);
-                Matrix4x4 local = Matrix4x4.CreateScale(XYZ(bone + 8))
-                    * Matrix4x4.CreateRotationX(r.X) * Matrix4x4.CreateRotationY(r.Y)
-                    * Matrix4x4.CreateRotationZ(r.Z) * Matrix4x4.CreateTranslation(XYZ(bone + 32));
-                pose[index] = parent == ushort.MaxValue ? local : local * Resolve(parent);
+                int parent = (short)U16(bone + 4);
+                if (parent != -1) Resolve(parent);
+                bool compensate = (U32(bone) & (1 << 22)) != 0;
+                var parentScale = compensate && parent >= 0 ? bones[parent].Scale : Vector3.One;
+                var scale = XYZ(bone + 8);
+                var euler = XYZ(bone + 20);
+                var translation = XYZ(bone + 32);
+                var local = OrasBone.Local(scale, OrasBone.Rotate(euler), translation, parentScale);
+                var world = parent < 0 ? local : local * bones[parent].BindWorld;
+                if (!float.IsFinite(world.GetDeterminant()) || !float.IsFinite(world.Translation.LengthSquared()))
+                    throw new InvalidDataException("Non-finite BCH bone.");
+                // BCH stores each inverse bind transform as three rows of four floats.
+                int p = bone + 0x2C;
+                var inverse = new Matrix4x4(
+                    F32(p), F32(p + 16), F32(p + 32), 0,
+                    F32(p + 4), F32(p + 20), F32(p + 36), 0,
+                    F32(p + 8), F32(p + 24), F32(p + 40), 0,
+                    F32(p + 12), F32(p + 28), F32(p + 44), 1);
+                float det = inverse.GetDeterminant();
+                if (!float.IsFinite(det) || !float.IsFinite(inverse.Translation.LengthSquared()))
+                    throw new InvalidDataException("Non-finite BCH inverse bind matrix.");
+                if (det == 0 && !Matrix4x4.Invert(world, out inverse))
+                    inverse = Matrix4x4.Identity;
+                bones[index] = new OrasBone(Name(U32(bone + 0x5C)), parent, compensate,
+                    scale, euler, translation, world, inverse);
+                order[next++] = index;
                 state[index] = 2;
-                return pose[index];
             }
         }
 
@@ -331,6 +355,7 @@ public sealed class OrasMesh
         private sealed class Registers
         {
             public readonly uint[] Values = new uint[0x2C0];
+            public readonly Vector4[] Fixed = new Vector4[12];
             public int AddressWord = -1;
             public int Stride => (int)(Values[0x205] >> 16) & 255;
             public Vector3 Offset;
@@ -349,7 +374,7 @@ public sealed class OrasMesh
             int size = (int)words * 4;
             int start = gpu.At(U32(p), size);
             var r = new Registers();
-            int uniform = -1;
+            int uniform = -1, fixedSlot = -1;
             for (int offset = 0; offset < size;)
             {
                 if (size - offset < 8)
@@ -373,6 +398,13 @@ public sealed class OrasMesh
                         r.Values[id] = value;
                     if (id is 0x203 or 0x227)
                         r.AddressWord = word;
+                    if (id == 0x232) fixedSlot = (int)value;
+                    if (id == 0x235 && (uint)fixedSlot < r.Fixed.Length)
+                    {
+                        uint a = r.Values[0x233], b = r.Values[0x234];
+                        r.Fixed[fixedSlot] = new Vector4(Float24(value), Float24((value >> 24) | (b << 8)),
+                            Float24((b >> 16) | (a << 16)), Float24(a >> 8));
+                    }
                     if (id == 0x2C0)
                         uniform = (int)(value & 255) * 4;
                     else if (id is >= 0x2C1 and <= 0x2C8 && uniform >= 0)
@@ -391,6 +423,13 @@ public sealed class OrasMesh
                 }
             }
             return r;
+        }
+
+        private static float Float24(uint bits)
+        {
+            uint magnitude = bits & 0x7FFFFF;
+            if (magnitude == 0) return 0;
+            return BitConverter.UInt32BitsToSingle(((bits & 0x800000) << 8) | ((magnitude + 0x400000) << 7));
         }
 
         private static Field[] Layout(Registers r)
@@ -437,8 +476,54 @@ public sealed class OrasMesh
             };
         }
 
+        private static Vector4 FixedAttribute(Registers r, int name, Vector4 fallback)
+        {
+            ulong flags = r.Pair(0x201) >> 48;
+            ulong permutation = r.Pair(0x2BB);
+            for (int slot = 0; slot < r.Fixed.Length; slot++)
+                if ((flags & (1UL << slot)) != 0 && (int)((permutation >> (4 * slot)) & 15) == name)
+                    return r.Fixed[slot];
+            return fallback;
+        }
+
+        private OrasWeights ReadWeights(int vertex, Field[] fields, int group, int count,
+            int skeletonSize, bool smooth, Vector4 fixedIndices, Vector4 fixedWeights)
+        {
+            Span<ushort> bones = stackalloc ushort[4];
+            bones.Clear();
+            Vector4 weights = default;
+            int slots = fields[7].Count == 0 ? fields[8].Count : fields[7].Count;
+            // W on two fixed attributes is padding, but four streamed weights may
+            // still select four different indices from one fixed index vector.
+            if (slots == 0) slots = 3;
+            if (!smooth || count == 1) slots = 1;
+            float total = 0;
+            for (int i = 0; i < slots; i++)
+            {
+                // The same weight scale applies to all components. Normalize their sum
+                // to support packed bytes, fixed PICA attributes and floating values.
+                float w = !smooth ? 1 : fields[8].Count == 0 ? fixedWeights[i]
+                    : i < fields[8].Count ? Component(fields[8], vertex, i) : 0;
+                if (!float.IsFinite(w) || w < 0)
+                    throw new InvalidDataException("Invalid BCH vertex weight.");
+                if (w == 0) continue;
+                float slot = fields[7].Count == 0 ? fixedIndices[i] : Component(fields[7], vertex, i);
+                if (!(slot >= 0 && slot < count && slot == (int)slot))
+                    throw new InvalidDataException("Invalid BCH bone palette slot.");
+                ushort bone = U16(group + 4 + 2 * (int)slot);
+                if (bone >= skeletonSize)
+                    throw new InvalidDataException("Invalid BCH bone index.");
+                bones[i] = bone;
+                weights[i] = w;
+                total += w;
+            }
+            if (total == 0 || !float.IsFinite(total))
+                throw new InvalidDataException("Empty or invalid BCH skin weights.");
+            return new OrasWeights(bones[0], bones[1], bones[2], bones[3], weights / total);
+        }
+
         private OrasMesh Draw(int group, Registers r, Field[] fields, Material material,
-            string modelName, string nodeName, Matrix4x4[] bones)
+            string modelName, string nodeName, OrasSkeleton skeleton)
         {
             var draw = Commands(group + 0x2C);
             int boneCount = U16(group + 2);
@@ -456,6 +541,11 @@ public sealed class OrasMesh
             indicesLeft -= (int)count;
             int source = indices.At(pointer & 0x7FFFFFFF, (int)count * width);
             var positions = new List<Vector3>();
+            bool smooth = data[group] == 1;
+            var weights = new List<OrasWeights>();
+            var localPositions = new List<Vector3>();
+            var fixedIndices = FixedAttribute(r, 7, Vector4.Zero);
+            var fixedWeights = FixedAttribute(r, 8, Vector4.UnitX);
             var uv = new List<Vector2>();
             var indicesOut = new int[count];
             // Groups can share vertex indices but use different local bone palettes.
@@ -474,15 +564,16 @@ public sealed class OrasMesh
                     float Read(int field, int component) => Component(fields[field], vertex, component);
                     Vector3 position = new Vector3(Read(0, 0), Read(0, 1), Read(0, 2)) * r.PositionScale + r.Offset;
                     Vector2 texCoord = fields[4].Count < 2 ? default : new Vector2(Read(4, 0), Read(4, 1)) * r.TexScale;
-                    if (data[group] != 1 && boneCount > 0) // Smooth skinning already uses model space.
+                    if (boneCount > 0)
                     {
-                        int slot = fields[7].Count == 0 ? 0 : (int)Read(7, 0);
-                        if ((uint)slot >= boneCount)
-                            throw new InvalidDataException("Invalid BCH bone palette slot.");
-                        int bone = U16(group + 4 + 2 * slot);
-                        if (bone >= bones.Length)
-                            throw new InvalidDataException("Invalid BCH bone index.");
-                        position = Vector3.Transform(position, bones[bone]);
+                        var skin = ReadWeights(vertex, fields, group, boneCount, skeleton.Bones.Length,
+                            smooth, fixedIndices, fixedWeights);
+                        weights.Add(skin);
+                        if (!smooth)
+                        {
+                            localPositions.Add(position);
+                            position = Vector3.Transform(position, skeleton.Bones[skin.A].BindWorld);
+                        }
                     }
                     if (!float.IsFinite(position.LengthSquared()) || !float.IsFinite(texCoord.LengthSquared()))
                         throw new InvalidDataException("Non-finite BCH vertex.");
@@ -491,9 +582,12 @@ public sealed class OrasMesh
                 }
                 indicesOut[i] = local;
             }
+            var bind = positions.ToArray();
+            var binding = boneCount == 0 ? null :
+                new OrasSkin(skeleton, smooth, bind, smooth ? bind : localPositions.ToArray(), weights.ToArray());
             return new OrasMesh
             {
-                Positions = positions.ToArray(), UV = uv.ToArray(), Indices = indicesOut,
+                Skin = binding, Positions = binding == null ? bind : (Vector3[])bind.Clone(), UV = uv.ToArray(), Indices = indicesOut,
                 ModelName = modelName, NodeName = nodeName, Texture = material.Diffuse.Name,
                 Diffuse = material.Diffuse, Mask = material.Mask,
             };

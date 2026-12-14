@@ -41,10 +41,10 @@ internal sealed partial class OrasModelEditor : Form
     private readonly CheckBox shadow = new() { Text = "Show shadow model", AutoSize = true };
     private readonly CheckBox vines = new() { Text = "Show extended vines", AutoSize = true };
     private readonly TabPage editsTab = new("Edits");
-    private readonly TabControl tabs = new() { Dock = DockStyle.Fill };
-    private readonly TableLayoutPanel layout = new() { ColumnCount = 2, RowCount = 4, Dock = DockStyle.Fill };
+    private readonly TabControl tabs = new() { Dock = DockStyle.Fill, Multiline = true };
+    private readonly TableLayoutPanel layout = new() { ColumnCount = 2, RowCount = 5, Dock = DockStyle.Fill };
     private readonly List<(int Section, OrasTexture Value)> textures = [];
-    private OrasMesh[] meshes = [];
+    private OrasPlayback playback;
     private byte[][] sections = [];
     private int first = -1;
     private int Number => species.SelectedIndex + 1;
@@ -95,12 +95,12 @@ internal sealed partial class OrasModelEditor : Form
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96, 96);
         StartPosition = FormStartPosition.CenterParent;
-        MinimumSize = new Size(870, 570);
-        ClientSize = new Size(1030, 642);
+        MinimumSize = new Size(870, 610);
+        ClientSize = new Size(1050, 702);
         Padding = new Padding(12, 10, 12, 8);
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 334));
-        foreach (var mode in new[] { SizeType.AutoSize, SizeType.Percent, SizeType.AutoSize, SizeType.AutoSize })
+        foreach (var mode in new[] { SizeType.AutoSize, SizeType.Percent, SizeType.AutoSize, SizeType.AutoSize, SizeType.AutoSize })
             layout.RowStyles.Add(new RowStyle(mode, mode == SizeType.Percent ? 100 : 0));
 
         species.BeginUpdate();
@@ -125,43 +125,45 @@ internal sealed partial class OrasModelEditor : Form
         Place(top, 0, 0, 2);
         Place(view, 0, 1);
         Place(tabs, 1, 1);
-        layout.SetRowSpan(tabs, 2);
+        layout.SetRowSpan(tabs, 3);
+        Place(BuildTimeline(), 0, 2);
         var wire = new CheckBox { Text = "Wireframe", AutoSize = true, Anchor = AnchorStyles.Left };
         wire.CheckedChanged += (_, _) => view.Wireframe = wire.Checked;
-        Place(Row(MakeButton("Reset view", view.ResetView), wire, saveObj, summary), 0, 2);
+        Place(Row(MakeButton("Reset view", view.ResetView), wire, saveObj, summary), 0, 3);
         var bottom = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2, RowCount = 1 };
         bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         bottom.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         TintButton(export);
         bottom.Controls.Add(status, 0, 0);
         bottom.Controls.Add(export, 1, 0);
-        Place(bottom, 0, 3, 2);
+        Place(bottom, 0, 4, 2);
         Controls.Add(layout);
 
         tabs.TabPages.Add(BuildPage(new TabPage("Textures"), image,
             texture, image, texInfo, Row(savePng, importPng)));
+        tabs.TabPages.Add(BuildAnimationTab());
         tabs.TabPages.Add(BuildPage(new TabPage("BCH files"), null,
             Note("Resource"), member, Note("Section"), section, partInfo, Row(saveBch, importBch),
             Note("Import a compatible ORAS BCH. Replacement models must match their textures and skeleton. Animation files must use the same bone names.")));
         tabs.TabPages.Add(BuildPage(new TabPage("Ohana"), null,
             Note("Open the current model and texture set in Ohana3DS Rebirth. Include an animation set to try motion playback."),
             animation, MakeButton("Open in Ohana…", LaunchOhana), MakeButton("Save preview .pc…", SavePreview),
-            Note("The built-in preview shows the bind pose. External changes to a preview file are separate. Use BCH files to import edited resources.")));
+            Note("For native skeletal playback, select Animation. This external preview includes BCH resources only. Raw Game Freak motion packs stay in pk3DS.")));
         tabs.TabPages.Add(BuildPage(editsTab, changes, Note("Changed archive members"), changes, revert,
             Note("Export writes a new romfs/a/0/0/8 with all listed edits. Personal data uses the existing pk3DS save path.")));
 
         tabs.TabPages.Add(BuildPage(new TabPage("Meshes"), null,
-            Note("Bind-pose visibility"), shadow, vines,
-            Note("The shadow is a separate pass that may cover the body. Attack vines can extend beyond the resting pose. These options affect the preview and OBJ export only.")));
-        shadow.CheckedChanged += (_, _) => RefreshScene(false);
-        vines.CheckedChanged += (_, _) => RefreshScene(false);
+            Note("Show extra meshes"), shadow, vines,
+            Note("The shadow can cover the body. Vines follow animation visibility when available. Check the box to keep them visible. These options also affect the bind-pose OBJ export.")));
+        shadow.CheckedChanged += (_, _) => SetVisibility();
+        vines.CheckedChanged += (_, _) => SetVisibility();
         importBch.Click += (_, _) => Attempt(ImportBch);
         saveBch.Click += (_, _) => Attempt(() => Save("bch", $"{Prefix}_{Current}_{section.SelectedIndex}",
             file => File.WriteAllBytes(file, sections[section.SelectedIndex])));
         savePng.Click += (_, _) => Attempt(() => Save("png", $"{Prefix}_{palette.Text}_{texture.SelectedIndex}",
             file => image.Image.Save(file, ImageFormat.Png)));
         importPng.Click += (_, _) => Attempt(ImportPng);
-        saveObj.Click += (_, _) => Attempt(() => Save("obj", Prefix, file => OrasMesh.ExportObj(file, meshes)));
+        saveObj.Click += (_, _) => Attempt(() => Save("obj", Prefix, file => OrasMesh.ExportObj(file, playback.ExportMeshes())));
         changes.SelectedIndexChanged += (_, _) => revert.Enabled = changes.SelectedIndex >= 0;
         revert.Click += (_, _) => Attempt(Revert);
         export.Click += async (_, _) => await ExportAsync();
@@ -248,7 +250,11 @@ internal sealed partial class OrasModelEditor : Form
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) image.Image?.Dispose();
+        if (disposing)
+        {
+            clock?.Dispose();
+            image.Image?.Dispose();
+        }
         base.Dispose(disposing);
     }
 }

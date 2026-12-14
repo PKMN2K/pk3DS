@@ -4,7 +4,7 @@ using System.Numerics;
 namespace pk3DS.Core.Oras;
 
 /// <summary>
-/// Software preview of a static ORAS model. Uses an orthographic camera, one diffuse
+/// Software preview of an ORAS model. Uses an orthographic camera, one diffuse
 /// texture per mesh and alpha cutouts. This deliberately does not emulate PICA shaders.
 /// </summary>
 public sealed class OrasRasterizer
@@ -27,15 +27,26 @@ public sealed class OrasRasterizer
     private int width, height;
     private long samplesLeft;
     public bool WasLimited => samplesLeft < 0;
+    internal Vector3 Center => center;
+    internal float Radius => radius;
 
-    public OrasRasterizer(params Surface[] surfaces)
+    private readonly bool[] hidden;
+
+    public OrasRasterizer(params Surface[] surfaces) : this(surfaces, new bool[surfaces.Length]) { }
+
+    // Use the initial visibility to fit the camera. Later changes toggle draws
+    // without moving the camera or allocating a new render target every frame.
+    internal OrasRasterizer(Surface[] surfaces, bool[] hidden)
     {
+        this.hidden = hidden;
         this.surfaces = surfaces;
         Vector3 min = new(float.PositiveInfinity), max = new(float.NegativeInfinity);
         int capacity = 0;
-        foreach (var mesh in surfaces)
+        for (int i = 0; i < surfaces.Length; i++)
         {
+            var mesh = surfaces[i];
             capacity = Math.Max(capacity, mesh.Positions.Length);
+            if (hidden[i]) continue;
             foreach (var p in mesh.Positions)
             {
                 min = Vector3.Min(min, p);
@@ -46,9 +57,12 @@ public sealed class OrasRasterizer
         center = (min + max) * 0.5f;
         // A bounding sphere keeps the scale fixed as the user orbits.
         float r2 = 0;
-        foreach (var mesh in surfaces)
-            foreach (var p in mesh.Positions)
+        for (int i = 0; i < surfaces.Length; i++)
+        {
+            if (hidden[i]) continue;
+            foreach (var p in surfaces[i].Positions)
                 r2 = Math.Max(r2, Vector3.DistanceSquared(p, center));
+        }
         radius = MathF.Sqrt(r2);
     }
 
@@ -77,8 +91,10 @@ public sealed class OrasRasterizer
         var rotation = Matrix4x4.CreateRotationY(yaw) * Matrix4x4.CreateRotationX(pitch);
         float scale = Math.Min(width, height) * 0.46f * zoom / radius;
         Vector3 offset = new(width * 0.5f + pan.X, height * 0.5f + pan.Y, 0);
-        foreach (var mesh in surfaces)
+        for (int draw = 0; draw < surfaces.Length; draw++)
         {
+            if (hidden[draw]) continue;
+            var mesh = surfaces[draw];
             for (int i = 0; i < mesh.Positions.Length; i++)
             {
                 var p = Vector3.Transform(mesh.Positions[i] - center, rotation);

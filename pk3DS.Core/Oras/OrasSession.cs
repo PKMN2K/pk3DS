@@ -27,6 +27,13 @@ public sealed class OrasSession(string path) : IDisposable
 
     public byte[][] Sections(int index) => OhanaPackage.Unpack(Read(index));
 
+    public OrasMotion[] Motions(int first, int slot)
+    {
+        if (first < 3 || (first - 3) % 8 != 0 || slot is < 4 or > 7)
+            throw new ArgumentOutOfRangeException(nameof(slot));
+        return OrasPlayback.ReadClips(Read(checked(first + slot)));
+    }
+
     public void Replace(int index, int section, byte[] bch)
     {
         if (index < 3 || bch.Length > 64 * 1024 * 1024)

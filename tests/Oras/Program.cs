@@ -9,6 +9,9 @@ PackageChecks.Run();
 MeshChecks.Run();
 TextureChecks.Run();
 RasterChecks.Run();
+MotionChecks.Run();
+VisibilityChecks.Run();
+GfMotionChecks.Run();
 
 var work = Directory.CreateTempSubdirectory("oras-tests-");
 try
