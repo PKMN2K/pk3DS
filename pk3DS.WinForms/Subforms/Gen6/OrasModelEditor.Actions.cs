@@ -138,10 +138,16 @@ internal sealed partial class OrasModelEditor
 
     private void ImportPng()
     {
-        var (part, t) = textures[texture.SelectedIndex];
+        var t = textures[texture.SelectedIndex].Value;
         using var picker = new OpenFileDialog { Title = $"Replace {t.Name} ({t.Width} × {t.Height})", Filter = "PNG image|*.png" };
-        if (picker.ShowDialog(this) != DialogResult.OK) return;
-        using var png = new Bitmap(picker.FileName);
+        if (picker.ShowDialog(this) == DialogResult.OK)
+            ReplaceTexture(picker.FileName);
+    }
+
+    internal void ReplaceTexture(string path)
+    {
+        var (part, t) = textures[texture.SelectedIndex];
+        using var png = new Bitmap(path);
         if (png.RawFormat.Guid != ImageFormat.Png.Guid || png.Width != t.Width || png.Height != t.Height)
             throw new InvalidDataException($"Choose a {t.Width} × {t.Height} PNG.");
         var pixels = new int[t.Pixels.Length];

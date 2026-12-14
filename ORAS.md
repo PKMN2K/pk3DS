@@ -2,6 +2,10 @@
 
 This fork of [kwsch/pk3DS](https://github.com/kwsch/pk3DS) works with Pokémon Omega Ruby and Alpha Sapphire. The built-in 3D preview uses CPU rendering and runs without Ohana or a dedicated graphics card. No commercial model archive or game dump is included.
 
+## Try the sample
+
+Choose **Tools → Try the 3D owlet sample**. This opens a one-species test archive. Rotate the owlet, switch from Normal to Shiny, or choose **Replace PNG** on the Body texture and select `Samples/Sunset.png` for a red and gold recolor. The sample is an original static model without motion or Personal data. Its exported archive is for testing the editor only. Never install it over game data.
+
 ## First use
 
 1. Extract the Windows x64 build into a writable folder. Launch **pk3DS.WinForms.exe**.
@@ -31,7 +35,7 @@ Build with .NET 10 on Windows. Run from the repository root.
 
 ```powershell
 dotnet run -c Release --project tests/Oras
-dotnet run -c Release --project tests/OrasWindows
+dotnet run -c Release --project tests/OrasWindows -- Samples/Owlet.garc
 dotnet publish pk3DS.WinForms -c Release -r win-x64 --self-contained true -o dist
 Copy-Item LICENSE.md, ORAS.md dist
 ```

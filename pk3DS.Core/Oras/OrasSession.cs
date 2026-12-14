@@ -18,6 +18,7 @@ public sealed class OrasSession(string path) : IDisposable
     public bool Unsaved => revision != savedRevision && changed.Count != 0;
     public IEnumerable<int> Changes => changed.Keys.Order();
     public int ChangeCount => changed.Count;
+    public int SpeciesLimit => archive.SpeciesLimit;
 
     public (int FirstModel, int Count, byte Flags) Species(int species) => archive.GetSpecies(species);
     public void Dispose() => archive.Dispose();

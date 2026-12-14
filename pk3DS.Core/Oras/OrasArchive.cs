@@ -22,6 +22,7 @@ public sealed class OrasArchive : IDisposable
     private const int MaxMember = 64 * 1024 * 1024;
 
     public int FileCount { get; }
+    public int SpeciesLimit => Math.Min(721, models.Length / 4);
 
     public OrasArchive(string path)
     {

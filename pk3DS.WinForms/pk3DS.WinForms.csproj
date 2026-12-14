@@ -13,6 +13,8 @@
   
   <ItemGroup>
     <Content Include="Resources\*" />
+    <Content Include="../Samples/Sunset.png" Link="Samples/Sunset.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../Samples/Owlet.garc" Link="Samples/Owlet.garc" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   
   <ItemGroup>

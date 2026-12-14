@@ -19,7 +19,7 @@ jobs:
       - name: Test archive editing and 3D rendering
         run: dotnet run -c Release --project tests/Oras
       - name: Smoke test the Windows editor
-        run: dotnet run -c Release --project tests/OrasWindows
+        run: dotnet run -c Release --project tests/OrasWindows -- Samples/Owlet.garc
       - name: Publish portable app
         run: |
           dotnet publish pk3DS.WinForms -c Release -r win-x64 --self-contained true -o dist

@@ -40,6 +40,9 @@ public sealed partial class Main : Form
                 OrasModelEditor.Open(this, editStats: EditSpecies);
         };
         Menu_Tools.DropDownItems.Insert(0, models);
+        var example = new ToolStripMenuItem("Try the 3D owlet sample");
+        example.Click += (_, _) => OrasModelEditor.Open(this, sample: true);
+        Menu_Tools.DropDownItems.Insert(1, example);
 
         // Prepare DragDrop Functionality
         AllowDrop = TB_Path.AllowDrop = true;

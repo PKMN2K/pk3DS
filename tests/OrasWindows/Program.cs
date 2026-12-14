@@ -24,7 +24,7 @@ internal static class Program
             ArchiveChecks.MakeArchive(model, Mini.PackMini([MeshChecks.MakeModel()], "PC"),
                 Mini.PackMini([TextureChecks.MakeTexture()], "PT"));
             using var session = new OrasSession(args.Length > 0 ? args[0] : model);
-            using var form = new OrasModelEditor(session, ["", "Example"], 1, 0, null);
+            using var form = new OrasModelEditor(session, ["", "Owlet"], 1, 0, null);
             form.Show();
             Application.DoEvents();
             var controls = All(form).ToArray();
@@ -46,6 +46,20 @@ internal static class Program
                 form.DrawToBitmap(canvas, new Rectangle(Point.Empty, canvas.Size));
                 canvas.Save("Editor.png", ImageFormat.Png);
             }
+            if (args.Length > 0)
+            {
+                form.ReplaceTexture(Path.Combine(AppContext.BaseDirectory, "Samples", "Sunset.png"));
+                Verify();
+                if (!session.Unsaved || session.Changes.Single() != 4)
+                    throw new Exception("Replacement did not target the normal texture.");
+                string output = Path.Combine(work.FullName, "edited");
+                session.Export(output);
+                using var check = new OrasSession(output);
+                var payload = check.Sections(4).Single();
+                var tex = OrasTexture.Decode(payload).Single();
+                if (tex.Width != 64 || tex.Pixels[0] != ((Bitmap)picture.Image).GetPixel(0, 0).ToArgb())
+                    throw new Exception("The texture preview and saved pixels differ.");
+            }
             List("Texture set").SelectedIndex = 1;
             view.Wireframe = true;
             form.Size = form.MinimumSize;
@@ -56,7 +70,7 @@ internal static class Program
             tabs.SelectedIndex = 2;
             tabs.SelectedIndex = 3;
             tabs.SelectedIndex = 0;
-            List("Pokémon").SelectedIndex = 1;
+            List("Pokémon").SelectedIndex = -1;
             if (picture.Image != null) throw new Exception("Stale texture after missing species");
             List("Pokémon").SelectedIndex = 0;
             Verify();

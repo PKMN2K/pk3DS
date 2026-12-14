@@ -52,12 +52,18 @@ internal sealed partial class OrasModelEditor : Form
     private bool exporting;
     private static string ohanaPath;
 
-    public static void Open(Form owner, int initial = 1, int form = 0, Action<int> editStats = null)
+    public static void Open(Form owner, int initial = 1, int form = 0, Action<int> editStats = null, bool sample = false)
     {
         try
         {
-            bool project = Main.Config?.Version == GameVersion.ORAS && Main.RomFSPath != null;
+            bool project = !sample && Main.Config?.Version == GameVersion.ORAS && Main.RomFSPath != null;
             string path = project ? Path.Combine(Main.RomFSPath, "a", "0", "0", "8") : null;
+            if (sample)
+            {
+                path = Path.Combine(AppContext.BaseDirectory, "Samples", "Owlet.garc");
+                if (!File.Exists(path)) throw new FileNotFoundException("Extract the entire pk3DS folder, including Samples/Owlet.garc.");
+                editStats = null;
+            }
             if (!File.Exists(path))
             {
                 using var dialog = new OpenFileDialog
@@ -70,6 +76,7 @@ internal sealed partial class OrasModelEditor : Form
                 project = false;
             }
             var names = project && Main.Config.GameTextStrings != null ? Main.Config.GetText(TextName.SpeciesNames) : null;
+            if (sample) names = ["", "Owlet"];
             using var data = new OrasSession(path);
             using var editor = new OrasModelEditor(data, names, initial, form, names != null ? editStats : null);
             editor.ShowDialog(owner);
@@ -95,12 +102,14 @@ internal sealed partial class OrasModelEditor : Form
             layout.RowStyles.Add(new RowStyle(mode, mode == SizeType.Percent ? 100 : 0));
 
         species.BeginUpdate();
-        for (int i = 1; i <= 721; i++)
+        int limit = session.SpeciesLimit;
+        if (limit == 0) throw new InvalidDataException("Missing ORAS model lookup table.");
+        for (int i = 1; i <= limit; i++)
             species.Items.Add(names?.Length > i ? $"{names[i]}   #{i:D3}" : $"Pokédex  #{i:D3}");
         species.EndUpdate();
         species.AutoCompleteSource = AutoCompleteSource.ListItems;
         species.AutoCompleteMode = AutoCompleteMode.SuggestAppend;
-        species.SelectedIndex = Math.Clamp(initial, 1, 721) - 1;
+        species.SelectedIndex = Math.Clamp(initial, 1, limit) - 1;
         palette.Items.AddRange(["Normal", "Shiny", "Grayscale"]);
         palette.SelectedIndex = 0;
         member.Items.AddRange(Slots);
